@@ -4,8 +4,10 @@
  *
  * The distinction that matters here comes straight from the recon: a 200 that
  * returns HTML means the route is gone or the request was malformed — NOT that
- * the session died. A dead session is 401/403. Confusing them sends you to
- * re-login when the real fix was the URL.
+ * the session died. A dead session is 401. A 403 is a LIVE session without
+ * access to that resource (entitlement or a missing CSRF token), not a dead
+ * one. Confusing any of these sends you to re-login when the real fix was the
+ * URL (200+HTML) or the request headers (403).
  */
 import { AppError, type ErrorMap } from "./cli/foundation/error-map.ts";
 
@@ -21,6 +23,11 @@ export const ERRORS: ErrorMap = {
     name: "SessionExpired",
     human: "The CAUTH cookie is invalid or expired.",
     hint: "Capture a fresh session. The cookie lasts days, not hours.",
+  },
+  FORBIDDEN: {
+    name: "Forbidden",
+    human: "Coursera returned 403: the session is alive but this account has no access to that resource.",
+    hint: "Not a dead session. Check you are enrolled / the course shows locked=0, and that the CSRF token is sent. Do not re-capture the cookie for this.",
   },
   ROUTE_GONE: {
     name: "RouteGone",
