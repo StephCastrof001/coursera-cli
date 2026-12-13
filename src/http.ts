@@ -13,13 +13,26 @@ export interface Client {
   getBytes(target: string): Promise<Uint8Array>;
 }
 
-function buildHeaders(cauth: string): Record<string, string> {
+/**
+ * Recon gotcha #2: several content endpoints (onDemandSupplements, and the
+ * learner material routes) reject a CAUTH-only request with 403 even for a
+ * course the account is entitled to. Coursera expects a CSRF double-submit:
+ * the same token in the `csrf3-token` cookie AND the `X-CSRF3-Token` header.
+ * Without it the 403 looked like a dead session and sent us to re-login when
+ * the session was fine. Any opaque token works as long as cookie === header.
+ */
+function csrfToken(): string {
+  return crypto.randomUUID().replace(/-/g, "");
+}
+
+function buildHeaders(cauth: string, csrf: string): Record<string, string> {
   return {
     accept: "application/json, text/plain, */*",
     "x-requested-with": "XMLHttpRequest",
+    "x-csrf3-token": csrf,
     referer: `${BASE_URL}/`,
     "user-agent": USER_AGENT,
-    cookie: `CAUTH=${cauth}`,
+    cookie: `CAUTH=${cauth}; csrf3-token=${csrf}`,
   };
 }
 
@@ -28,26 +41,32 @@ function absolute(target: string): string {
   return target.startsWith("http") ? target : BASE_URL + target;
 }
 
-async function request(target: string, cauth: string, timeoutMs: number): Promise<Response> {
+async function request(target: string, cauth: string, csrf: string, timeoutMs: number): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(absolute(target), {
-      headers: buildHeaders(cauth),
+      headers: buildHeaders(cauth, csrf),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (cause) {
     fail("NETWORK", cause);
   }
-  if (res.status === 401 || res.status === 403) fail("SESSION_EXPIRED", target);
+  // 401 is a dead session; 403 is a live session without access to this
+  // resource (wrong account entitlement, or a missing CSRF token on a
+  // request that reached here anyway). Mapping both to SESSION_EXPIRED sent
+  // users to re-login when the cookie was fine — see recon gotcha #2.
+  if (res.status === 401) fail("SESSION_EXPIRED", target);
+  if (res.status === 403) fail("FORBIDDEN", target);
   if (res.status === 404) fail("NOT_FOUND", target);
   if (!res.ok) fail("HTTP_ERROR", `${res.status} ${target}`);
   return res;
 }
 
 export function createClient(cauth: string, timeoutMs = 30_000): Client {
+  const csrf = csrfToken();
   return {
     async getJson<T>(target: string): Promise<T> {
-      const res = await request(target, cauth, timeoutMs);
+      const res = await request(target, cauth, csrf, timeoutMs);
       const text = await res.text();
       const head = text.trimStart();
       if (!head.startsWith("{") && !head.startsWith("[")) fail("ROUTE_GONE", target);
@@ -55,11 +74,11 @@ export function createClient(cauth: string, timeoutMs = 30_000): Client {
     },
 
     async getText(target: string): Promise<string> {
-      return (await request(target, cauth, timeoutMs)).text();
+      return (await request(target, cauth, csrf, timeoutMs)).text();
     },
 
     async getBytes(target: string): Promise<Uint8Array> {
-      return new Uint8Array(await (await request(target, cauth, timeoutMs)).arrayBuffer());
+      return new Uint8Array(await (await request(target, cauth, csrf, timeoutMs)).arrayBuffer());
     },
   };
 }
