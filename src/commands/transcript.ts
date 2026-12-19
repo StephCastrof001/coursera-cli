@@ -14,6 +14,9 @@ export async function run(flags: Flags): Promise<void> {
     outDir: flags.values.out,
     langs: flags.values.lang?.split(","),
     limit: flags.values.limit ? Number(flags.values.limit) : undefined,
+    sample: flags.values.sample ? Number(flags.values.sample) : undefined,
+    seed: flags.values.seed ? Number(flags.values.seed) : undefined,
+    items: flags.values.items ? flags.values.items.split(",").map((id) => id.trim()).filter(Boolean) : undefined,
     onProgress: showProgress
       ? (done, total, item) => {
           process.stderr.write(`\r[${done}/${total}] ${item.name.slice(0, 60).padEnd(60)}`);
