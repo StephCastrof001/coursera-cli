@@ -13,7 +13,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "../constants.ts";
 import { countItems, fetchOutline } from "../services/courses.ts";
-import { downloadCourse, readManifest } from "../services/download.ts";
+import { resolveAgentOut, downloadCourse, readManifest } from "../services/download.ts";
 import {
   fetchSpecializations,
   groupByDomain,
@@ -86,7 +86,7 @@ const TOOLS = [
         sample: { type: "number", description: "representative sample: N lessons spread across modules, no intros/wrap-ups" },
         seed: { type: "number", description: "seed for `sample`, to repeat it" },
         items: { type: "string", description: "comma-separated item ids to download exactly" },
-        out: { type: "string", description: "folder to write the course into (default: platform data dir)" },
+        out: { type: "string", description: "folder to write the course into; must be inside the platform data dir or a root listed in COURSERA_OUT_ROOT" },
         lang: { type: "string", description: "language preference order, e.g. 'es,en'" },
       },
       required: ["slug"],
@@ -193,7 +193,7 @@ async function handle(name: string, args: Args): Promise<unknown> {
         sample: typeof args.sample === "number" ? args.sample : undefined,
         seed: typeof args.seed === "number" ? args.seed : undefined,
         items: asString(args.items)?.split(",").map((id) => id.trim()).filter(Boolean),
-        outDir: asString(args.out),
+        outDir: resolveAgentOut(asString(args.out)),
         langs: asString(args.lang)?.split(","),
       });
       return {
