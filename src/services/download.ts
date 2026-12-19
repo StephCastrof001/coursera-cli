@@ -46,6 +46,28 @@ export interface DownloadOptions {
   onProgress?: (done: number, total: number, item: PlannedItem) => void;
 }
 
+/**
+ * Folder an AGENT asked for (MCP `out`). A person typing `--out` chooses freely; an agent may be
+ * steered by text it read, so its folder must stay inside an allowed root: the platform data dir,
+ * plus any root listed in COURSERA_OUT_ROOT (separated by the platform path delimiter).
+ */
+export function resolveAgentOut(out: string | undefined, roots: string[] = agentRoots()): string | undefined {
+  if (!out) return undefined;
+  if (out.startsWith("\\\\") || out.startsWith("//")) throw new Error("out: UNC paths are not allowed");
+  const target = path.resolve(out);
+  const inside = roots.some((root) => {
+    const rel = path.relative(path.resolve(root), target);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  });
+  if (!inside) throw new Error(`out: ${target} is outside the allowed roots (set COURSERA_OUT_ROOT to allow one)`);
+  return target;
+}
+
+function agentRoots(): string[] {
+  const extra = (process.env.COURSERA_OUT_ROOT ?? "").split(path.delimiter).filter(Boolean);
+  return [DATA_DIR, ...extra];
+}
+
 export function courseDir(slug: string, outDir?: string): string {
   return outDir ? path.resolve(outDir) : path.join(DATA_DIR, slug);
 }
