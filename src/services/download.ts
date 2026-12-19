@@ -35,8 +35,14 @@ export interface Manifest {
 export interface DownloadOptions {
   outDir?: string;
   langs?: string[];
-  /** Stop after N items. For trying a course without pulling all of it. */
+  /** Stop after N items. Takes the FIRST n of the plan (biased to module 1). */
   limit?: number;
+  /** Representative sample: n lessons spread across modules, skipping intros and wrap-ups. */
+  sample?: number;
+  /** Seed for `sample`, so a sample can be repeated. */
+  seed?: number;
+  /** Exact item ids to download (to repeat or extend a sample). */
+  items?: string[];
   onProgress?: (done: number, total: number, item: PlannedItem) => void;
 }
 
@@ -86,6 +92,71 @@ export function readManifest(slug: string, outDir?: string): Manifest | null {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Items that frame a course instead of teaching it: a sample made of these says nothing. */
+const FRAMING = /\b(welcome|introduction|intro|overview|wrap[- ]?up|summary|conclusion|acknowledg|forum|resources|lecture notes|course goals|next steps)\b/i;
+
+/** Small deterministic PRNG (mulberry32): same seed, same sample, on every machine. */
+function rng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface Selection {
+  limit?: number;
+  sample?: number;
+  seed?: number;
+  items?: string[];
+}
+
+/**
+ * Which planned items to download.
+ * - `items`: exactly those ids.
+ * - `sample`: n lessons stratified across modules (round-robin over shuffled modules), no framing items.
+ * - `limit`: the first n (legacy behaviour).
+ * The result keeps syllabus order so files stay numbered as in the course.
+ */
+export function selectItems(plan: PlannedItem[], selection: Selection): PlannedItem[] {
+  const bySyllabus = (a: PlannedItem, b: PlannedItem) => a.moduleIndex - b.moduleIndex || a.itemIndex - b.itemIndex;
+  if (selection.items?.length) {
+    const wanted = new Set(selection.items);
+    return plan.filter((item) => wanted.has(item.itemId)).sort(bySyllabus);
+  }
+  if (selection.sample) {
+    const random = rng(selection.seed ?? 20261219);
+    const shuffle = <T>(list: T[]): T[] => {
+      const copy = [...list];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j] as T, copy[i] as T];
+      }
+      return copy;
+    };
+    const pools = new Map<number, PlannedItem[]>();
+    for (const item of plan) {
+      // Only what can be downloaded counts toward the sample: quizzes and widgets come back empty.
+      if (item.type !== "lecture" && item.type !== "supplement") continue;
+      if (FRAMING.test(item.name)) continue;
+      pools.set(item.moduleIndex, [...(pools.get(item.moduleIndex) ?? []), item]);
+    }
+    const queues = shuffle([...pools.keys()]).map((module) => shuffle(pools.get(module) ?? []));
+    const picked: PlannedItem[] = [];
+    while (picked.length < selection.sample && queues.some((queue) => queue.length)) {
+      for (const queue of queues) {
+        const next = queue.shift();
+        if (next && picked.length < selection.sample) picked.push(next);
+      }
+    }
+    return picked.sort(bySyllabus);
+  }
+  return selection.limit ? plan.slice(0, selection.limit) : plan;
+}
+
 export async function downloadCourse(
   client: Client,
   slug: string,
@@ -93,7 +164,7 @@ export async function downloadCourse(
 ): Promise<Manifest> {
   const outline: Outline = await fetchOutline(client, slug);
   const plan = planItems(outline);
-  const selected = options.limit ? plan.slice(0, options.limit) : plan;
+  const selected = selectItems(plan, options);
   const dir = courseDir(slug, options.outDir);
   fs.mkdirSync(dir, { recursive: true });
 
