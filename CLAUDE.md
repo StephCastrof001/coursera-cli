@@ -52,7 +52,9 @@ business logic. Routes live in `endpoints.json`: a deprecation is fixed there, n
 
 1. Every HTTP call goes through `src/http.ts` — no direct fetch in services or commands
 2. `stdout` is data, `stderr` is logs and progress
-3. A 200 carrying HTML means the route is gone; 401/403 means the session died. Do not
-   confuse them — the first sends you to `endpoints.json`, the second to a new cookie
+3. A 200 carrying HTML means the route is gone; 401 means the session died; 403 means the
+   session is alive but lacks access to that resource (entitlement, or a missing CSRF
+   token — see http.ts recon gotcha #2). Do not confuse them — 200+HTML sends you to
+   `endpoints.json`, 401 to a new cookie, 403 to the headers/enrollment, never a new cookie
 4. Colour is applied after padding, never before: ANSI escapes count as characters to
    `padEnd`, so colouring first breaks every column
